@@ -1,0 +1,121 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Java 17 (required by Android SDK build-tools)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install system packages (buildozer prerequisites)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git zip unzip openjdk-17-jdk \
+            python3-pip autoconf libtool pkg-config \
+            zlib1g-dev libncurses5-dev libncursesw5-dev \
+            libtinfo5 cmake libffi-dev libssl-dev \
+            build-essential ccache
+
+      - name: Install buildozer & cython
+        run: |
+          python -m pip install --upgrade pip
+          pip install --upgrade buildozer cython==0.29.36
+
+      - name: Pre-generate tension.wav (procedural BGM asset)
+        run: |
+          python - <<'PY'
+          import os, wave, struct, math
+          os.makedirs("assets/bgm", exist_ok=True)
+          target = "assets/bgm/tension.wav"
+          if os.path.exists(target):
+              print("tension.wav already present")
+          else:
+              sample_rate = 22050
+              duration = 4.0
+              n_samples = int(sample_rate * duration)
+              bpm = 120
+              beat_period = 60.0 / bpm
+              drone_freqs = [220.0, 277.0, 440.0]
+              frames = []
+              for i in range(n_samples):
+                  t = i / sample_rate
+                  tremolo = 0.65 + 0.35 * math.sin(2 * math.pi * 0.7 * t)
+                  drone = 0.0
+                  for f in drone_freqs:
+                      drone += math.sin(2 * math.pi * f * t)
+                  drone *= 0.12 * tremolo
+                  phase = t % beat_period
+                  thump = 0.0
+                  if phase < 0.18:
+                      env = math.exp(-phase * 14.0)
+                      thump = 0.7 * env * (math.sin(2 * math.pi * 180.0 * phase) + 0.5 * math.sin(2 * math.pi * 360.0 * phase))
+                  elif 0.22 <= phase < 0.40:
+                      p2 = phase - 0.22
+                      env = math.exp(-p2 * 16.0)
+                      thump = 0.5 * env * (math.sin(2 * math.pi * 150.0 * p2) + 0.4 * math.sin(2 * math.pi * 300.0 * p2))
+                  sample = max(-1.0, min(1.0, drone + thump))
+                  frames.append(struct.pack('<h', int(sample * 30000)))
+              with wave.open(target, 'wb') as wf:
+                  wf.setnchannels(1)
+                  wf.setsampwidth(2)
+                  wf.setframerate(sample_rate)
+                  wf.writeframes(b''.join(frames))
+              print(f"generated {target} ({os.path.getsize(target)} bytes)")
+          PY
+
+      - name: Cache buildozer global directory
+        uses: actions/cache@v4
+        with:
+          path: ~/.buildozer
+          key: buildozer-global-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          restore-keys: |
+            buildozer-global-${{ runner.os }}-
+
+      - name: Cache project .buildozer directory
+        uses: actions/cache@v4
+        with:
+          path: .buildozer
+          key: buildozer-project-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          restore-keys: |
+            buildozer-project-${{ runner.os }}-
+
+      - name: Build debug APK
+        run: |
+          yes | buildozer -v android debug
+        env:
+          ANDROID_SDK_ROOT: ${{ github.workspace }}/.buildozer/android/platform/android-sdk
+          ANDROID_HOME: ${{ github.workspace }}/.buildozer/android/platform/android-sdk
+
+      - name: Locate built APK
+        id: find_apk
+        run: |
+          APK_PATH=$(find bin -name "*.apk" | head -n1)
+          echo "Found APK at: $APK_PATH"
+          echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          ls -lh bin/ || true
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: omok-android-debug-apk
+          path: bin/*.apk
+          if-no-files-found: error
+          retention-days: 30

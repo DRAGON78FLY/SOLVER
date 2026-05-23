@@ -1,0 +1,30 @@
+# PyInstaller / Buildozer build artifacts
+build/
+dist/
+bin/
+.buildozer/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+.eggs/
+
+# Per-user game state (don't ship a user's save/stats)
+savegame.json
+stats.json
+
+# Windows clutter
+desktop.ini
+Thumbs.db
+*.lnk
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Obsidian workspace metadata (kept the notes; ignore cache/state only)
+Obsidian/.obsidian/
